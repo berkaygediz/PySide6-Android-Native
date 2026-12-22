@@ -1,0 +1,401 @@
+package @PACKAGE_NAME@;
+
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.system.Os;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import org.json.JSONObject;
+import org.qtproject.qt.android.bindings.QtActivity;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+public class @ACTIVITY_CLASS@ extends QtActivity {
+    private static final String TAG = "@ACTIVITY_CLASS@";
+    private final Handler splashHandler = new Handler(Looper.getMainLooper());
+    private View splashOverlay;
+    private Runnable splashPollTask;
+    private long splashStartMs;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        try {
+            preparePythonBundle();
+            clearUiReadyFlag();
+            exportIntentEnv(getIntent(), false);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed preparing Python Android runtime", t);
+        }
+        super.onCreate(savedInstanceState);
+        showNativeSplashOverlay();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        try {
+            exportIntentEnv(intent, true);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed handling new intent", t);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (splashPollTask != null) {
+            splashHandler.removeCallbacks(splashPollTask);
+        }
+        super.onDestroy();
+    }
+
+    private void clearUiReadyFlag() {
+        File flag = new File(new File(getFilesDir(), "pybundle"), "ui_ready.flag");
+        if (flag.exists()) {
+            flag.delete();
+        }
+    }
+
+    private void showNativeSplashOverlay() {
+        try {
+            ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+            float density = getResources().getDisplayMetrics().density;
+
+            FrameLayout root = new FrameLayout(this);
+            root.setBackgroundColor(Color.parseColor("#181A1F"));
+            root.setClickable(true);
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.CENTER_HORIZONTAL);
+
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(getApplicationInfo().icon);
+            int iconPx = Math.round(84 * density);
+            col.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
+
+            TextView title = new TextView(this);
+            title.setText("@APP_NAME@");
+            title.setTextColor(Color.parseColor("#F3F4F6"));
+            title.setTextSize(24f);
+            title.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            titleLp.topMargin = Math.round(16 * density);
+            col.addView(title, titleLp);
+
+            ProgressBar spinner = new ProgressBar(this);
+            spinner.setIndeterminate(true);
+            LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(
+                    Math.round(32 * density), Math.round(32 * density));
+            spinLp.topMargin = Math.round(22 * density);
+            col.addView(spinner, spinLp);
+
+            FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER);
+            root.addView(col, colLp);
+            decor.addView(root, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root.setElevation(100f * density);
+            root.bringToFront();
+
+            splashOverlay = root;
+            splashStartMs = System.currentTimeMillis();
+            final File flag = new File(new File(getFilesDir(), "pybundle"), "ui_ready.flag");
+            splashPollTask = new Runnable() {
+                @Override
+                public void run() {
+                    long elapsed = System.currentTimeMillis() - splashStartMs;
+                    if (flag.exists() || elapsed >= 15000L) {
+                        dismissNativeSplashOverlay();
+                    } else {
+                        splashHandler.postDelayed(this, 40L);
+                    }
+                }
+            };
+            splashHandler.postDelayed(splashPollTask, 40L);
+        } catch (Throwable t) {
+            Log.w(TAG, "Splash overlay init skipped", t);
+        }
+    }
+
+    private void dismissNativeSplashOverlay() {
+        final View overlay = splashOverlay;
+        if (overlay == null) {
+            return;
+        }
+        splashOverlay = null;
+        overlay.animate().alpha(0f).setDuration(140L).withEndAction(() -> {
+            ViewGroup parent = (ViewGroup) overlay.getParent();
+            if (parent != null) {
+                parent.removeView(overlay);
+            }
+        }).start();
+    }
+
+    private void preparePythonBundle() throws Exception {
+        File bundleRoot = new File(getFilesDir(), "pybundle");
+        File stampFile = new File(bundleRoot, "build_stamp.txt");
+        String expectedStamp = readAssetText("build_stamp.txt").trim();
+        String existingStamp = stampFile.exists() ? readFileText(stampFile).trim() : "";
+
+        File appDir = new File(bundleRoot, "app");
+        File siteDir = new File(bundleRoot, "site");
+        File stdlibDir = new File(bundleRoot, "stdlib");
+        File bootstrapPy = new File(bundleRoot, "bootstrap_android.py");
+        File extManifest = new File(bundleRoot, "ext_manifest.json");
+        File appMeta = new File(bundleRoot, "app_meta.json");
+
+        if (!expectedStamp.equals(existingStamp) || !bootstrapPy.exists() || !appDir.exists() || !stdlibDir.exists()) {
+            Log.i(TAG, "Unpacking Python bundle stamp=" + expectedStamp);
+            deleteRecursive(bundleRoot);
+            if (!bundleRoot.mkdirs() && !bundleRoot.isDirectory()) {
+                throw new IOException("Cannot create bundleRoot: " + bundleRoot);
+            }
+            copyAssetToFile("bootstrap_android.py", bootstrapPy);
+            copyAssetToFile("ext_manifest.json", extManifest);
+            copyAssetToFile("app_meta.json", appMeta);
+            unzipAsset("python_stdlib.zip", stdlibDir);
+            unzipAsset("pyside_py.zip", siteDir);
+            unzipAsset("app_code.zip", appDir);
+            try (FileOutputStream fos = new FileOutputStream(stampFile)) {
+                fos.write(expectedStamp.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+
+        String nativeLibDir = getApplicationInfo().nativeLibraryDir;
+        String pythonPath = appDir.getAbsolutePath()
+                + ":" + siteDir.getAbsolutePath()
+                + ":" + stdlibDir.getAbsolutePath();
+
+        Os.setenv("HOME", getFilesDir().getAbsolutePath(), true);
+        Os.setenv("TMPDIR", getCacheDir().getAbsolutePath(), true);
+        Os.setenv("PYSIDE_ANDROID_BUNDLE_DIR", bundleRoot.getAbsolutePath(), true);
+        Os.setenv("PYSIDE_ANDROID_NATIVE_LIB_DIR", nativeLibDir, true);
+        Os.setenv("PYSIDE_ANDROID_BUNDLE_DIR", bundleRoot.getAbsolutePath(), true);
+        Os.setenv("PYSIDE_ANDROID_NATIVE_LIB_DIR", nativeLibDir, true);
+        Os.setenv("PYTHONHOME", bundleRoot.getAbsolutePath(), true);
+        Os.setenv("PYTHONPATH", pythonPath, true);
+        Os.setenv("PYTHONUTF8", "1", true);
+        Os.setenv("ANDROID_ARGUMENT", getFilesDir().getAbsolutePath(), true);
+        Os.setenv("ANDROID_ROOT", "/system", true);
+        Os.setenv("QT_QPA_PLATFORM", "android", true);
+    }
+
+    private void exportIntentEnv(Intent intent, boolean writeHotQueue) {
+        if (intent == null) {
+            return;
+        }
+        try {
+            String action = intent.getAction();
+            String resolvedUrl = "";
+            String resolvedPath = "";
+            if (action != null) {
+                Os.setenv("PYSIDE_ANDROID_INTENT_ACTION", action, true);
+            }
+            Uri data = intent.getData();
+            if (data == null) {
+                Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (stream != null) {
+                    data = stream;
+                }
+            }
+            if (data != null) {
+                String scheme = data.getScheme();
+                if ("meshranium".equalsIgnoreCase(scheme)) {
+                    resolvedUrl = data.toString();
+                    Os.setenv("PYSIDE_ANDROID_INTENT_URL", resolvedUrl, true);
+                } else if ("file".equalsIgnoreCase(scheme) && data.getPath() != null) {
+                    resolvedPath = data.getPath();
+                    Os.setenv("PYSIDE_ANDROID_OPEN_PATH", resolvedPath, true);
+                } else if ("content".equalsIgnoreCase(scheme)) {
+                    File staged = stageContentUri(data);
+                    if (staged != null) {
+                        resolvedPath = staged.getAbsolutePath();
+                        Os.setenv("PYSIDE_ANDROID_OPEN_PATH", resolvedPath, true);
+                    }
+                }
+            }
+            String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (sharedText != null && !sharedText.isEmpty()) {
+                Os.setenv("PYSIDE_ANDROID_SHARED_TEXT", sharedText, true);
+            }
+            if (writeHotQueue
+                    && (!resolvedUrl.isEmpty() || !resolvedPath.isEmpty()
+                    || (sharedText != null && !sharedText.isEmpty()))) {
+                File bundleRoot = new File(getFilesDir(), "pybundle");
+                if (!bundleRoot.exists()) {
+                    bundleRoot.mkdirs();
+                }
+                JSONObject payload = new JSONObject();
+                payload.put("action", action != null ? action : Intent.ACTION_VIEW);
+                if (!resolvedUrl.isEmpty()) payload.put("url", resolvedUrl);
+                if (!resolvedPath.isEmpty()) payload.put("path", resolvedPath);
+                if (sharedText != null && !sharedText.isEmpty()) payload.put("text", sharedText);
+                File tmp = new File(bundleRoot, "pending_intent.json.tmp");
+                File dest = new File(bundleRoot, "pending_intent.json");
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    fos.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                tmp.renameTo(dest);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Intent env export warning", t);
+        }
+    }
+
+    private File stageContentUri(Uri uri) {
+        String name = queryDisplayName(uri);
+        if (name == null || name.isEmpty()) {
+            name = "opened_file.bin";
+        }
+        name = name.replace('/', '_').replace('\\', '_');
+        File openedDir = new File(getCacheDir(), "opened");
+        if (!openedDir.exists()) {
+            openedDir.mkdirs();
+        }
+        File dest = new File(openedDir, name);
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             FileOutputStream out = new FileOutputStream(dest)) {
+            if (in == null) {
+                return null;
+            }
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return dest;
+        } catch (IOException e) {
+            Log.w(TAG, "Unable to read content URI: " + uri, e);
+            return null;
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    return cursor.getString(idx);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return uri.getLastPathSegment();
+    }
+
+    private String readAssetText(String assetName) throws IOException {
+        try (InputStream is = getAssets().open(assetName);
+             BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            return sb.toString();
+        }
+    }
+
+    private String readFileText(File file) throws IOException {
+        try (FileInputStream fis = new FileInputStream(file);
+             BufferedReader br = new BufferedReader(new InputStreamReader(fis, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            return sb.toString();
+        }
+    }
+
+    private void copyAssetToFile(String assetName, File dest) throws IOException {
+        File parent = dest.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        try (InputStream in = getAssets().open(assetName);
+             FileOutputStream out = new FileOutputStream(dest)) {
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+        }
+    }
+
+    private void unzipAsset(String assetName, File destDir) throws IOException {
+        if (!destDir.exists()) {
+            destDir.mkdirs();
+        }
+        String canonicalDest = destDir.getCanonicalPath() + File.separator;
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(getAssets().open(assetName)))) {
+            ZipEntry entry;
+            byte[] buf = new byte[32768];
+            while ((entry = zis.getNextEntry()) != null) {
+                File outFile = new File(destDir, entry.getName());
+                String canonicalOut = outFile.getCanonicalPath();
+                if (!canonicalOut.startsWith(canonicalDest)) {
+                    throw new IOException("Zip traversal blocked: " + entry.getName());
+                }
+                if (entry.isDirectory()) {
+                    outFile.mkdirs();
+                } else {
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        parent.mkdirs();
+                    }
+                    try (BufferedOutputStream fos = new BufferedOutputStream(new FileOutputStream(outFile), 32768)) {
+                        int n;
+                        while ((n = zis.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                        }
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
+    }
+
+    private void deleteRecursive(File target) {
+        if (!target.exists()) {
+            return;
+        }
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursive(child);
+                }
+            }
+        }
+        target.delete();
+    }
+}

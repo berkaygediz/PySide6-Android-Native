@@ -1,0 +1,141 @@
+"""Android Python 3.14 bootstrapper for native PySide6 APK builds."""
+
+from __future__ import annotations
+
+import importlib
+import importlib.abc
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import traceback
+from pathlib import Path
+
+
+class _LogTee:
+    """Mirror stdout/stderr to both a persistent log file and Android logcat."""
+
+    def __init__(self, orig, log_fp, logcat_fn=None, level: int = 4, tag: bytes = b"PySideAndroidPy") -> None:
+        self._orig = orig
+        self._log_fp = log_fp
+        self._logcat = logcat_fn
+        self._level = level
+        self._tag = tag
+        self._buf = ""
+
+    def set_logcat(self, logcat_fn) -> None:
+        self._logcat = logcat_fn
+
+    def write(self, data: str) -> int:
+        if self._orig is not None:
+            try:
+                self._orig.write(data)
+            except Exception:
+                pass
+        if self._log_fp is not None:
+            try:
+                self._log_fp.write(data)
+                self._log_fp.flush()
+            except Exception:
+                pass
+        self._buf += data
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            if self._logcat is not None and line:
+                try:
+                    self._logcat(self._level, self._tag, line.encode("utf-8", "replace"))
+                except Exception:
+                    pass
+        return len(data)
+
+    def flush(self) -> None:
+        for stream in (self._orig, self._log_fp):
+            if stream is not None:
+                try:
+                    stream.flush()
+                except Exception:
+                    pass
+
+
+class AndroidNativeExtFinder(importlib.abc.MetaPathFinder):
+    """Resolve extension modules renamed to ``lib*.so`` inside ``nativeLibraryDir``."""
+
+    def __init__(self, ext_map: dict[str, str]) -> None:
+        self._ext_map = ext_map
+
+    def find_spec(self, fullname: str, path=None, target=None):
+        so_path = self._ext_map.get(fullname)
+        if not so_path or not os.path.exists(so_path):
+            return None
+        loader = importlib.machinery.ExtensionFileLoader(fullname, so_path)
+        return importlib.util.spec_from_file_location(fullname, so_path, loader=loader)
+
+
+def _install_extension_finder(bundle_dir: Path, native_dir: Path) -> None:
+    manifest_path = bundle_dir / "ext_manifest.json"
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    resolved = {mod: str(native_dir / libname) for mod, libname in raw.items()}
+    sys.meta_path.insert(0, AndroidNativeExtFinder(resolved))
+
+
+def _attach_ctypes_bridges(
+    native_dir: Path, stdout_tee: _LogTee, stderr_tee: _LogTee, extra_preload: list[str] | None = None
+) -> None:
+    import ctypes
+
+    try:
+        liblog = ctypes.CDLL("liblog.so")
+        logcat_fn = liblog.__android_log_write
+        logcat_fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p]
+        logcat_fn.restype = ctypes.c_int
+        stdout_tee.set_logcat(logcat_fn)
+        stderr_tee.set_logcat(logcat_fn)
+    except Exception as exc:
+        print(f"[bootstrap] logcat hook warning: {exc}", file=sys.stderr)
+
+    for libname in ("libshiboken6.abi3.so", "libpyside6.abi3.so", *(extra_preload or ())):
+        candidate = native_dir / libname
+        if candidate.exists():
+            try:
+                ctypes.CDLL(str(candidate), mode=ctypes.RTLD_GLOBAL)
+            except OSError as exc:
+                print(f"[bootstrap] preload {libname} warning: {exc}", file=sys.stderr)
+
+
+def _run() -> int:
+    bundle_dir = Path(os.environ.get("PYSIDE_ANDROID_BUNDLE_DIR", "/data/local/tmp"))
+    native_dir = Path(os.environ.get("PYSIDE_ANDROID_NATIVE_LIB_DIR", ""))
+    meta = json.loads((bundle_dir / "app_meta.json").read_text(encoding="utf-8"))
+    app_tag = str(meta.get("app_name", "PySideApp")).encode("ascii", "replace") + b"Py"
+
+    log_fp = open(bundle_dir / "boot.log", "w", encoding="utf-8")
+    stdout_tee = _LogTee(sys.__stdout__, log_fp, level=4, tag=app_tag)
+    stderr_tee = _LogTee(sys.__stderr__, log_fp, level=6, tag=app_tag)
+    sys.stdout = stdout_tee
+    sys.stderr = stderr_tee
+
+    _install_extension_finder(bundle_dir, native_dir)
+    _attach_ctypes_bridges(native_dir, stdout_tee, stderr_tee, list(meta.get("preload_libs") or []))
+
+    entry_mod_name, entry_func_name = meta["entry"].split(":", 1)
+    mod = importlib.import_module(entry_mod_name)
+    entry_fn = getattr(mod, entry_func_name)
+
+    argv: list[str] = []
+    open_path = os.environ.get("PYSIDE_ANDROID_OPEN_PATH", "").strip()
+    if open_path and os.path.exists(open_path):
+        argv.append(open_path)
+
+    return int(entry_fn(argv) if entry_fn.__code__.co_argcount >= 1 else entry_fn())
+
+
+if __name__ == "__main__":
+    rc = 1
+    try:
+        rc = _run()
+    except BaseException:
+        traceback.print_exc()
+        rc = 1
+    if rc != 0:
+        raise SystemExit(rc)
