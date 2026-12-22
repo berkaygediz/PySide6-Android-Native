@@ -1,6 +1,6 @@
 # Windows Native APK Builder
 
-Build `arm64-v8a` **Python 3.14 + PySide6 6.12.1** Android APKs directly on Windows 10/11 without WSL2, Hyper-V/VMware, `buildozer`, or `python-for-android`. Any modern Android NDK (**r27–r30+**) works because CPython and Qt are never cross-compiled from source.
+Build `arm64-v8a` Python 3.14 and PySide6 6.12.1 Android APKs directly on Windows 10/11 without WSL2, Hyper-V/VMware, `buildozer`, or `python-for-android`. CPython and Qt are not cross-compiled from source, so modern Android NDKs (`r27`-`r30+`) work.
 
 ## 1. Prerequisites
 
@@ -10,7 +10,7 @@ Build `arm64-v8a` **Python 3.14 + PySide6 6.12.1** Android APKs directly on Wind
   - `platform-tools`
   - `platforms;android-36`
   - `build-tools;36.0.0` (or newer)
-  - `ndk` (any version `r27`–`r30+`)
+  - `ndk` (any version from `r27` to `r30+`)
   - `cmake` + `ninja` (via Android SDK Manager or `PATH`)
 - **Gradle 9.9.4+** (`gradle.bat` on `PATH` or `C:\Gradle\gradle-9.9.4\bin\gradle.bat`) for Android Gradle Plugin `9.5.3`
 
@@ -31,7 +31,7 @@ python windows\build_apk.py `
   --install --launch
 ```
 
-### Bundling Pure-Python & PEP 738 Compiled Android Wheels
+### Bundling Pure-Python Packages and PEP 738 Android Wheels
 
 ```powershell
 python windows\build_apk.py `
@@ -52,5 +52,5 @@ Default output path: `<project-root>\dist\<AppName>-<version>-android-<abi>-debu
 ## 3. How It Works
 
 1. Downloads and caches official Qt for Python `6.12.1` Android wheels and Chaquopy Python `3.14.8` `arm64-v8a` runtimes once in `%LOCALAPPDATA%\PySide6AndroidNativeCache`.
-2. Compiles only the tiny C++ JNI launcher (`common/jni/py_android_main.cpp`) using NDK LLVM (`windows-x86_64`) with 16 KiB ELF page alignment (`-Wl,-z,max-page-size=16384`).
-3. Scans transitive Qt `.so` dependencies, renames Python C extensions to Android-loadable `libpyext_*.so` / `libpydyn_*.so` entries, generates an Android 12+ (`values-v31`) ring-free splash theme, and signs a 16 KiB-aligned APK via Gradle + `zipalign.exe` + `apksigner.bat`.
+2. Compiles the single C++ JNI launcher (`common/jni/py_android_main.cpp`) using NDK LLVM (`windows-x86_64`) with 16 KiB ELF page alignment (`-Wl,-z,max-page-size=16384`).
+3. Scans transitive Qt `.so` dependencies, renames Python C extensions to Android-loadable `libpyext_*.so` / `libpydyn_*.so` entries, generates an Android 12+ (`values-v31`) splash theme, and signs a 16 KiB-aligned APK via Gradle + `zipalign.exe` + `apksigner.bat`.

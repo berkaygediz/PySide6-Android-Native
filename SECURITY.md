@@ -7,7 +7,7 @@ Security fixes are provided for the latest 2.x release line of PySide6-Android-N
 ## Reporting a vulnerability
 
 Please do not open a public issue for a security vulnerability. Use GitHub's
-private vulnerability reporting on the repository (Security → Report a
+private vulnerability reporting on the repository (Security > Report a
 vulnerability) or contact the maintainers privately through GitHub.
 
 Include the affected builder and version, the host platform, the Android SDK

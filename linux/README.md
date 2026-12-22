@@ -1,8 +1,8 @@
 # Linux Native APK Builder (Ubuntu 26.04 / Debian 13 / Fedora 45 / Arch / Podman)
 
-Build `arm64-v8a` **Python 3.14 + PySide6 6.12.1** Android APKs directly on Linux **without** cross-compiling CPython or Qt, without `buildozer`/`python-for-android`, and without pinning legacy NDK `27c` (any modern **NDK r27–r30+** works).
+Build `arm64-v8a` Python 3.14 and PySide6 6.12.1 Android APKs directly on Linux without cross-compiling CPython or Qt, without `buildozer`/`python-for-android`, and without pinning legacy NDK `27c`. Modern Android NDKs (`r27`-`r30+`) work.
 
-Every command below was empirically verified inside clean Podman containers against the latest stable releases:
+The commands below were tested in clean Podman containers against current stable releases:
 
 | Distribution | Container Tag | Verified Python | Verified JDK | CMake / Ninja | ADB | Tests |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -25,14 +25,14 @@ sudo apt-get install -y \
 
 ### Fedora 45+
 
-Fedora 45 ships **OpenJDK 25 LTS** (`java-25-openjdk-devel`; legacy `java-21-openjdk-devel` is no longer in Fedora 45 repos):
+Fedora 45 ships OpenJDK 25 LTS (`java-25-openjdk-devel`; legacy `java-21-openjdk-devel` is no longer in Fedora 45 repos):
 
 ```bash
 sudo dnf install -y \
   python3 java-25-openjdk-devel cmake ninja-build android-tools unzip curl
 ```
 
-> On older Fedora 41–44 systems, install `java-21-openjdk-devel` (or `java-25-openjdk-devel` where available). Gradle `9.9.4` + AGP `9.5.3` run on JDK 17–25 while targeting `JavaVersion.VERSION_17` Android bytecode.
+> On older Fedora 41-44 systems, install `java-21-openjdk-devel` (or `java-25-openjdk-devel` where available). Gradle `9.9.4` + AGP `9.5.3` run on JDK 17-25 while targeting `JavaVersion.VERSION_17` Android bytecode.
 
 ### Arch Linux
 
@@ -115,11 +115,11 @@ The signed, 16 KiB-aligned APK is written to `--out` (or `<project-root>/dist/<A
 
 ---
 
-## 5. WSL2 Linux Setup (Without Using Native Windows Tools)
+## 5. WSL2 Linux Setup
 
-If you prefer building inside **WSL2** (Ubuntu or Fedora on Windows) instead of native Windows or bare-metal Linux:
+To build inside WSL2 (Ubuntu or Fedora on Windows) instead of native Windows or bare-metal Linux:
 
-1. **Keep source files on the Linux filesystem (`~/repos/...`)**, not `/mnt/c/...` — Gradle and CMake builds are 5-10x faster on ext4 than across the 9P bridge.
+1. Keep source files on the Linux filesystem (`~/repos/...`), not `/mnt/c/...`; Gradle and CMake builds are faster on ext4 than across the 9P bridge.
 2. Follow **Sections 1-3** above inside your WSL2 distribution to install Python, JDK, CMake, Ninja, Gradle `9.9.4`, and Linux Android SDK (`$HOME/Android/Sdk`).
 3. Build the APK/AAB inside WSL2:
    ```bash
@@ -161,9 +161,9 @@ python3 linux/build_apk.py \
 
 ---
 
-## 6. Verifying / Running in Podman Containers
+## 6. Running Tests in Podman Containers
 
-Validate builder tests or run headless Linux APK builds inside clean Podman containers:
+Run the builder tests inside clean Podman containers:
 
 ```bash
 # Ubuntu latest (26.04 LTS)
@@ -202,7 +202,7 @@ podman run --rm -v "$PWD:/work:ro" docker.io/library/archlinux:latest bash -c '
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 - **Gradle version mismatch with AGP `9.5.3`:** Ensure `gradle --version` reports `9.9.4` or newer and `/opt/gradle/gradle-9.9.4/bin` precedes `/usr/bin` on `PATH`.
 - **ADB device not detected:** Check USB debugging and udev rules (`android-udev` / `adb devices`). Inside a VM, make sure the host OS does not hold an active `adb` server locking the USB device.
