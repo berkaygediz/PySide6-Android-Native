@@ -6,11 +6,40 @@ import importlib
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import inspect
 import json
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
+
+_NATIVE_LIB_NAME_RE = re.compile(r"^[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*$")
+
+
+def _read_bundle_json(path: Path, *, max_bytes: int = 1024 * 1024) -> dict:
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing bundle metadata: {path}")
+    if path.stat().st_size > max_bytes:
+        raise ValueError(f"Bundle metadata too large: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Bundle metadata must be a JSON object: {path}")
+    return data
+
+
+def _validate_native_lib_name(name: str) -> str:
+    if (
+        not isinstance(name, str)
+        or not name
+        or name in {".", ".."}
+        or ".." in name
+        or "/" in name
+        or "\\" in name
+        or not _NATIVE_LIB_NAME_RE.fullmatch(name)
+    ):
+        raise ValueError(f"Invalid native library name in bundle metadata: {name!r}")
+    return name
 
 
 class _LogTee:
@@ -23,6 +52,61 @@ class _LogTee:
         self._level = level
         self._tag = tag
         self._buf = ""
+
+    @property
+    def encoding(self):
+        return getattr(self._orig, "encoding", None) or "utf-8"
+
+    @property
+    def errors(self):
+        return getattr(self._orig, "errors", None) or "replace"
+
+    @property
+    def name(self):
+        return getattr(self._orig, "name", "<log-tee>")
+
+    @property
+    def mode(self):
+        return getattr(self._orig, "mode", "w")
+
+    @property
+    def newlines(self):
+        return getattr(self._orig, "newlines", None)
+
+    @property
+    def line_buffering(self) -> bool:
+        return bool(getattr(self._orig, "line_buffering", False))
+
+    @property
+    def write_through(self) -> bool:
+        return bool(getattr(self._orig, "write_through", False))
+
+    @property
+    def closed(self) -> bool:
+        stream = self._log_fp if self._log_fp is not None else self._orig
+        return bool(getattr(stream, "closed", False))
+
+    def isatty(self) -> bool:
+        if self._orig is None:
+            return False
+        try:
+            return bool(self._orig.isatty())
+        except Exception:
+            return False
+
+    def readable(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return False
+
+    def fileno(self) -> int:
+        if self._orig is None:
+            raise OSError("Log tee has no underlying file descriptor")
+        return int(self._orig.fileno())
 
     def set_logcat(self, logcat_fn) -> None:
         self._logcat = logcat_fn
@@ -49,6 +133,10 @@ class _LogTee:
                     pass
         return len(data)
 
+    def writelines(self, lines) -> None:
+        for line in lines:
+            self.write(line)
+
     def flush(self) -> None:
         for stream in (self._orig, self._log_fp):
             if stream is not None:
@@ -56,6 +144,12 @@ class _LogTee:
                     stream.flush()
                 except Exception:
                     pass
+
+    def __getattr__(self, attr: str):
+        orig = self.__dict__.get("_orig")
+        if orig is not None:
+            return getattr(orig, attr)
+        raise AttributeError(attr)
 
 
 class AndroidNativeExtFinder(importlib.abc.MetaPathFinder):
@@ -74,8 +168,12 @@ class AndroidNativeExtFinder(importlib.abc.MetaPathFinder):
 
 def _install_extension_finder(bundle_dir: Path, native_dir: Path) -> None:
     manifest_path = bundle_dir / "ext_manifest.json"
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    resolved = {mod: str(native_dir / libname) for mod, libname in raw.items()}
+    raw = _read_bundle_json(manifest_path)
+    resolved: dict[str, str] = {}
+    for mod, libname in raw.items():
+        if not isinstance(mod, str) or not mod:
+            raise ValueError(f"Invalid module name in ext_manifest.json: {mod!r}")
+        resolved[mod] = str(native_dir / _validate_native_lib_name(libname))
     sys.meta_path.insert(0, AndroidNativeExtFinder(resolved))
 
 
@@ -95,6 +193,7 @@ def _attach_ctypes_bridges(
         print(f"[bootstrap] logcat hook warning: {exc}", file=sys.stderr)
 
     for libname in ("libshiboken6.abi3.so", "libpyside6.abi3.so", *(extra_preload or ())):
+        _validate_native_lib_name(libname)
         candidate = native_dir / libname
         if candidate.exists():
             try:
@@ -103,11 +202,50 @@ def _attach_ctypes_bridges(
                 print(f"[bootstrap] preload {libname} warning: {exc}", file=sys.stderr)
 
 
+def _accepts_positional_argument(fn) -> bool:
+    """Use inspect.signature so bound methods, *args, and callables work correctly."""
+    try:
+        signature = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for parameter in signature.parameters.values():
+        if parameter.kind == inspect.Parameter.VAR_POSITIONAL:
+            return True
+        if parameter.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            return True
+    return False
+
+
+def _invoke_entry(entry_fn, argv: list[str]):
+    if _accepts_positional_argument(entry_fn):
+        return entry_fn(argv)
+    return entry_fn()
+
+
+def _coerce_exit_code(result) -> int:
+    """Map an entrypoint return value to a process exit code; None means success."""
+    return 0 if result is None else int(result)
+
+
+def _system_exit_code(exc: SystemExit) -> int:
+    code = exc.code
+    if code is None:
+        return 0
+    if isinstance(code, int):
+        return int(code)
+    print(code, file=sys.stderr)
+    return 1
+
+
 def _run() -> int:
     bundle_dir = Path(os.environ.get("PYSIDE_ANDROID_BUNDLE_DIR", "/data/local/tmp"))
     native_dir = Path(os.environ.get("PYSIDE_ANDROID_NATIVE_LIB_DIR", ""))
-    meta = json.loads((bundle_dir / "app_meta.json").read_text(encoding="utf-8"))
-    app_tag = str(meta.get("app_name", "PySideApp")).encode("ascii", "replace") + b"Py"
+    meta = _read_bundle_json(bundle_dir / "app_meta.json")
+    app_name = str(meta.get("app_name", "PySideApp"))[:64]
+    app_tag = app_name.encode("ascii", "replace") + b"Py"
 
     log_fp = open(bundle_dir / "boot.log", "w", encoding="utf-8")
     stdout_tee = _LogTee(sys.__stdout__, log_fp, level=4, tag=app_tag)
@@ -116,9 +254,18 @@ def _run() -> int:
     sys.stderr = stderr_tee
 
     _install_extension_finder(bundle_dir, native_dir)
-    _attach_ctypes_bridges(native_dir, stdout_tee, stderr_tee, list(meta.get("preload_libs") or []))
+    preload_raw = meta.get("preload_libs") or []
+    if not isinstance(preload_raw, list):
+        raise ValueError("app_meta.json preload_libs must be a list")
+    preload_names = [_validate_native_lib_name(str(item)) for item in preload_raw]
+    _attach_ctypes_bridges(native_dir, stdout_tee, stderr_tee, preload_names)
 
-    entry_mod_name, entry_func_name = meta["entry"].split(":", 1)
+    entry_spec = meta.get("entry")
+    if not isinstance(entry_spec, str) or ":" not in entry_spec:
+        raise ValueError(f"Invalid entrypoint in app_meta.json: {entry_spec!r}")
+    entry_mod_name, entry_func_name = entry_spec.split(":", 1)
+    if not entry_mod_name or not entry_func_name:
+        raise ValueError(f"Invalid entrypoint in app_meta.json: {entry_spec!r}")
     mod = importlib.import_module(entry_mod_name)
     entry_fn = getattr(mod, entry_func_name)
 
@@ -127,15 +274,28 @@ def _run() -> int:
     if open_path and os.path.exists(open_path):
         argv.append(open_path)
 
-    return int(entry_fn(argv) if entry_fn.__code__.co_argcount >= 1 else entry_fn())
+    return _coerce_exit_code(_invoke_entry(entry_fn, argv))
 
 
-if __name__ == "__main__":
+def _main() -> int:
     rc = 1
     try:
         rc = _run()
+    except SystemExit as exc:
+        rc = _system_exit_code(exc)
     except BaseException:
         traceback.print_exc()
         rc = 1
+    finally:
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:
+                pass
+    return rc
+
+
+if __name__ == "__main__":
+    rc = _main()
     if rc != 0:
         raise SystemExit(rc)

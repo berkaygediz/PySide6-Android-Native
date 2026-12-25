@@ -1,0 +1,16 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.so binary
+*.dll binary
+*.dylib binary
+*.jar binary
+*.zip binary
+*.whl binary
+*.tar.gz binary
+*.apk binary
+*.aab binary
+*.idsig binary
+*.jks binary
+*.keystore binary

@@ -23,10 +23,26 @@ LINUX_HOST = HostSpec(
     ),
     default_gradle_paths=(
         Path("/opt/gradle/gradle-9.9.4/bin/gradle"),
-        Path("/opt/gradle/gradle-8.9/bin/gradle"),
         Path("/usr/bin/gradle"),
+        Path("/usr/local/bin/gradle"),
     ),
     default_cache_dir=Path.home() / ".cache" / "pyside6-android-native",
+    default_gradle_roots=(
+        Path("/opt/gradle"),
+        Path("/usr/local/gradle"),
+        Path.home() / ".local" / "share" / "gradle",
+    ),
+    default_jdk_paths=(
+        Path("/opt/android-studio/jbr"),
+    ),
+    default_jdk_roots=(
+        Path("/usr/lib/jvm"),
+        Path("/usr/java"),
+        Path("/opt/java"),
+        Path("/opt/jdk"),
+        Path("/opt/jdks"),
+        Path.home() / ".jdks",
+    ),
 )
 
 

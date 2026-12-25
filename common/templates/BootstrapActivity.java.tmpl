@@ -37,6 +37,10 @@ import java.util.zip.ZipInputStream;
 
 public class @ACTIVITY_CLASS@ extends QtActivity {
     private static final String TAG = "@ACTIVITY_CLASS@";
+    private static final int MAX_OPEN_FILE_NAME = 128;
+    private static final long MAX_OPEN_FILE_BYTES = 256L * 1024L * 1024L;
+    private static final int MAX_ZIP_ENTRY_NAME = 512;
+    private static final long MAX_UNZIP_TOTAL_BYTES = 1024L * 1024L * 1024L;
     private final Handler splashHandler = new Handler(Looper.getMainLooper());
     private View splashOverlay;
     private Runnable splashPollTask;
@@ -199,8 +203,6 @@ public class @ACTIVITY_CLASS@ extends QtActivity {
         Os.setenv("TMPDIR", getCacheDir().getAbsolutePath(), true);
         Os.setenv("PYSIDE_ANDROID_BUNDLE_DIR", bundleRoot.getAbsolutePath(), true);
         Os.setenv("PYSIDE_ANDROID_NATIVE_LIB_DIR", nativeLibDir, true);
-        Os.setenv("PYSIDE_ANDROID_BUNDLE_DIR", bundleRoot.getAbsolutePath(), true);
-        Os.setenv("PYSIDE_ANDROID_NATIVE_LIB_DIR", nativeLibDir, true);
         Os.setenv("PYTHONHOME", bundleRoot.getAbsolutePath(), true);
         Os.setenv("PYTHONPATH", pythonPath, true);
         Os.setenv("PYTHONUTF8", "1", true);
@@ -229,10 +231,7 @@ public class @ACTIVITY_CLASS@ extends QtActivity {
             }
             if (data != null) {
                 String scheme = data.getScheme();
-                if ("meshranium".equalsIgnoreCase(scheme)) {
-                    resolvedUrl = data.toString();
-                    Os.setenv("PYSIDE_ANDROID_INTENT_URL", resolvedUrl, true);
-                } else if ("file".equalsIgnoreCase(scheme) && data.getPath() != null) {
+                if ("file".equalsIgnoreCase(scheme) && data.getPath() != null) {
                     resolvedPath = data.getPath();
                     Os.setenv("PYSIDE_ANDROID_OPEN_PATH", resolvedPath, true);
                 } else if ("content".equalsIgnoreCase(scheme)) {
@@ -241,6 +240,9 @@ public class @ACTIVITY_CLASS@ extends QtActivity {
                         resolvedPath = staged.getAbsolutePath();
                         Os.setenv("PYSIDE_ANDROID_OPEN_PATH", resolvedPath, true);
                     }
+                } else if (scheme != null && !scheme.isEmpty()) {
+                    resolvedUrl = data.toString();
+                    Os.setenv("PYSIDE_ANDROID_INTENT_URL", resolvedUrl, true);
                 }
             }
             String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
@@ -272,31 +274,66 @@ public class @ACTIVITY_CLASS@ extends QtActivity {
     }
 
     private File stageContentUri(Uri uri) {
-        String name = queryDisplayName(uri);
-        if (name == null || name.isEmpty()) {
-            name = "opened_file.bin";
-        }
-        name = name.replace('/', '_').replace('\\', '_');
+        String name = sanitizeOpenFileName(queryDisplayName(uri));
         File openedDir = new File(getCacheDir(), "opened");
         if (!openedDir.exists()) {
             openedDir.mkdirs();
         }
         File dest = new File(openedDir, name);
+        try {
+            if (!dest.getParentFile().getCanonicalFile().equals(openedDir.getCanonicalFile())) {
+                Log.w(TAG, "Rejected staged file outside cache dir: " + name);
+                return null;
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Unable to resolve staged file path: " + name, e);
+            return null;
+        }
         try (InputStream in = getContentResolver().openInputStream(uri);
              FileOutputStream out = new FileOutputStream(dest)) {
             if (in == null) {
                 return null;
             }
             byte[] buf = new byte[16384];
+            long total = 0;
             int n;
             while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_OPEN_FILE_BYTES) {
+                    throw new IOException("Opened file exceeds size limit");
+                }
                 out.write(buf, 0, n);
             }
             return dest;
         } catch (IOException e) {
             Log.w(TAG, "Unable to read content URI: " + uri, e);
+            dest.delete();
             return null;
         }
+    }
+
+    private String sanitizeOpenFileName(String rawName) {
+        String name = rawName == null ? "" : rawName.trim();
+        StringBuilder cleaned = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char ch = name.charAt(i);
+            if (ch < 0x20 || ch == 0x7f || ch == '/' || ch == '\\') {
+                cleaned.append('_');
+            } else {
+                cleaned.append(ch);
+            }
+        }
+        name = cleaned.toString().trim();
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            name = "opened_file.bin";
+        }
+        if (name.length() > MAX_OPEN_FILE_NAME) {
+            int dot = name.lastIndexOf('.');
+            String extension = (dot > 0 && name.length() - dot <= 16) ? name.substring(dot) : "";
+            int baseLength = Math.max(1, MAX_OPEN_FILE_NAME - extension.length());
+            name = name.substring(0, baseLength) + extension;
+        }
+        return name;
     }
 
     private String queryDisplayName(Uri uri) {
@@ -356,14 +393,22 @@ public class @ACTIVITY_CLASS@ extends QtActivity {
             destDir.mkdirs();
         }
         String canonicalDest = destDir.getCanonicalPath() + File.separator;
+        long totalBytes = 0;
         try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(getAssets().open(assetName)))) {
             ZipEntry entry;
             byte[] buf = new byte[32768];
             while ((entry = zis.getNextEntry()) != null) {
-                File outFile = new File(destDir, entry.getName());
+                String entryName = entry.getName();
+                if (entryName == null || entryName.isEmpty()) {
+                    throw new IOException("Invalid empty ZIP entry name");
+                }
+                if (entryName.length() > MAX_ZIP_ENTRY_NAME) {
+                    throw new IOException("ZIP entry name too long: " + entryName.length());
+                }
+                File outFile = new File(destDir, entryName);
                 String canonicalOut = outFile.getCanonicalPath();
                 if (!canonicalOut.startsWith(canonicalDest)) {
-                    throw new IOException("Zip traversal blocked: " + entry.getName());
+                    throw new IOException("Zip traversal blocked: " + entryName);
                 }
                 if (entry.isDirectory()) {
                     outFile.mkdirs();
@@ -375,6 +420,10 @@ public class @ACTIVITY_CLASS@ extends QtActivity {
                     try (BufferedOutputStream fos = new BufferedOutputStream(new FileOutputStream(outFile), 32768)) {
                         int n;
                         while ((n = zis.read(buf)) > 0) {
+                            totalBytes += n;
+                            if (totalBytes > MAX_UNZIP_TOTAL_BYTES) {
+                                throw new IOException("ZIP extraction size limit exceeded");
+                            }
                             fos.write(buf, 0, n);
                         }
                     }

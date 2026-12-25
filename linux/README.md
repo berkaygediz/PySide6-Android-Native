@@ -1,15 +1,15 @@
 # Linux Native APK Builder (Ubuntu 26.04 / Debian 13 / Fedora 45 / Arch / Podman)
 
-Build `arm64-v8a` Python 3.14 and PySide6 6.12.1 Android APKs directly on Linux without cross-compiling CPython or Qt, without `buildozer`/`python-for-android`, and without pinning legacy NDK `27c`. Modern Android NDKs (`r27`-`r30+`) work.
+Build `arm64-v8a` Python 3.14 and PySide6 6.12.1 Android APKs/AABs on Linux without cross-compiling CPython or Qt, without `buildozer`/`python-for-android`, and without pinning legacy NDK `27c`. Stable Android NDK releases `r27`-`r30` work (verified with r28c `28.2.13676358` and latest LTS r30 `30.0.16248370`); preview and beta NDKs are not supported.
 
-The commands below were tested in clean Podman containers against current stable releases:
+These commands were tested in clean Podman containers against current stable releases:
 
 | Distribution | Container Tag | Verified Python | Verified JDK | CMake / Ninja | ADB | Tests |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Ubuntu 26.04.1 LTS** | `docker.io/library/ubuntu:latest` | `3.14.4` | OpenJDK `21.0.13.1` | `4.2.3` / `1.13.2` | `1.0.41` | `4 passed` |
-| **Fedora Linux 45** | `registry.fedoraproject.org/fedora:latest` | `3.15.3` | OpenJDK `25.0.5.1` | `4.3.0` / `1.13.2` | `1.0.41` | `4 passed` |
-| **Debian 13 (trixie)** | `docker.io/library/debian:latest` | `3.13.5` | OpenJDK `21.0.13.1` | `3.31.6` / `1.12.1` | `1.0.41` | `4 passed` |
-| **Arch Linux (rolling)** | `docker.io/library/archlinux:latest` | `3.14.10` | OpenJDK `21.0.13.1` | `4.5.2` / `1.13.2` | `1.0.41` | `4 passed` |
+| **Ubuntu 26.04.1 LTS** | `docker.io/library/ubuntu:latest` | `3.14.4` | OpenJDK `21.0.13.1` | `4.2.3` / `1.13.2` | `1.0.41` | `pytest` passed |
+| **Fedora Linux 45** | `registry.fedoraproject.org/fedora:latest` | `3.15.3` | OpenJDK `25.0.5.1` | `4.3.0` / `1.13.2` | `1.0.41` | `pytest` passed |
+| **Debian 13 (trixie)** | `docker.io/library/debian:latest` | `3.13.5` | OpenJDK `21.0.13.1` | `3.31.6` / `1.12.1` | `1.0.41` | `pytest` passed |
+| **Arch Linux (rolling)** | `docker.io/library/archlinux:latest` | `3.14.10` | OpenJDK `21.0.13.1` | `4.5.2` / `1.13.2` | `1.0.41` | `pytest` passed |
 
 ---
 
@@ -25,14 +25,14 @@ sudo apt-get install -y \
 
 ### Fedora 45+
 
-Fedora 45 ships OpenJDK 25 LTS (`java-25-openjdk-devel`; legacy `java-21-openjdk-devel` is no longer in Fedora 45 repos):
+Fedora 45 ships OpenJDK 25 LTS (`java-25-openjdk-devel`); legacy `java-21-openjdk-devel` is no longer in Fedora 45 repos:
 
 ```bash
 sudo dnf install -y \
   python3 java-25-openjdk-devel cmake ninja-build android-tools unzip curl
 ```
 
-> On older Fedora 41-44 systems, install `java-21-openjdk-devel` (or `java-25-openjdk-devel` where available). Gradle `9.9.4` + AGP `9.5.3` run on JDK 17-25 while targeting `JavaVersion.VERSION_17` Android bytecode.
+> On Fedora 41-44, install `java-21-openjdk-devel` (or `java-25-openjdk-devel` where available). Gradle `9.9.4` + AGP `9.5.3` run on JDK 17-25 and target `JavaVersion.VERSION_17` Android bytecode. AGP `9.5.3` requires Gradle `9.6.0+`; the builder checks `gradle --version` and rejects older versions.
 
 ### Arch Linux
 
@@ -43,14 +43,15 @@ sudo pacman -Syu --needed \
 
 ---
 
-## 2. Gradle 9.9.4+ (Required for Android Gradle Plugin 9.5.3)
+## 2. Gradle 9.6.0+ (9.9.4 preferred for Android Gradle Plugin 9.5.3)
 
-Distro-packaged Gradle versions are frequently older than `9.x`. Install official Gradle `9.9.4` into `/opt/gradle/gradle-9.9.4` (auto-detected by `linux/build_apk.py`):
+Distro Gradle packages are often older than `9.x`. Android Gradle Plugin `9.5.3` requires Gradle `9.6.0+`. Install official Gradle `9.9.4` in `/opt/gradle/gradle-9.9.4`. `linux/build_apk.py` checks these in order: `/opt/gradle/gradle-9.9.4/bin/gradle`, other `default_gradle_paths` (`/usr/bin/gradle`, `/usr/local/bin/gradle`), `GRADLE_HOME`, numeric `/opt/gradle/gradle-*` roots, then `PATH`. It also runs `gradle --version` and rejects versions older than `9.6.0`:
 
 ```bash
 GRADLE_VER=9.9.4
 curl -fL -o /tmp/gradle-${GRADLE_VER}-bin.zip \
   "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip"
+echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  /tmp/gradle-${GRADLE_VER}-bin.zip" | sha256sum -c -
 sudo mkdir -p /opt/gradle
 sudo unzip -q /tmp/gradle-${GRADLE_VER}-bin.zip -d /opt/gradle
 rm -f /tmp/gradle-${GRADLE_VER}-bin.zip
@@ -62,12 +63,12 @@ gradle --version
 
 ## 3. Android SDK (`$HOME/Android/Sdk`)
 
-If Android Studio is not installed, install only the official Android command-line tools:
+Without Android Studio, install only the official Android command-line tools:
 
 ```bash
 mkdir -p "$HOME/Android/Sdk/cmdline-tools"
 curl -fL -o /tmp/cmdline-tools.zip \
-  "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+  "https://dl.google.com/android/repository/commandlinetools-linux_latest.zip"
 unzip -q /tmp/cmdline-tools.zip -d "$HOME/Android/Sdk/cmdline-tools"
 mv "$HOME/Android/Sdk/cmdline-tools/cmdline-tools" "$HOME/Android/Sdk/cmdline-tools/latest"
 rm -f /tmp/cmdline-tools.zip
@@ -79,11 +80,13 @@ yes | sdkmanager --licenses
 sdkmanager \
   "platform-tools" \
   "platforms;android-36" \
-  "build-tools;36.0.0" \
-  "ndk;28.0.13004108"
+  "build-tools;37.0.0" \
+  "ndk;30.0.16248370"
 ```
 
-Persist the environment variables in `~/.bashrc` or `~/.zshrc`:
+`commandlinetools-linux_latest.zip` is Google's rolling latest package; see the Android Studio command-line tools download page for a version-pinned archive. `ndk;30.0.16248370` is the latest LTS stable NDK; NDK r28c (`28.2.13676358`) is also supported.
+
+Add the environment variables to `~/.bashrc` or `~/.zshrc`:
 
 ```bash
 cat <<'EOF' >> ~/.bashrc
@@ -111,17 +114,17 @@ python3 linux/build_apk.py \
   --install --launch
 ```
 
-The signed, 16 KiB-aligned APK is written to `--out` (or `<project-root>/dist/<AppName>-<version>-android-<abi>-debug.apk`).
+The builder writes the signed, 16 KiB-aligned APK to `--out` (default: `<project-root>/dist/<AppName>-<version>-android-<abi>-debug.apk`). `--abi` defaults to `arm64-v8a`, the only supported ABI; other values fail clearly. `--compile-sdk` / `--target-sdk` / `--min-sdk` default to `36` / `36` / `26` (`--compile-sdk` is capped at `37`). `--icon` must be a square PNG (512x512 recommended); the builder validates it and centers it in the Android 12+ splash safe zone, or generates a deterministic default icon if omitted. `--extra-site-package` has no implicit default, and requested packages must exist and contain no native `.so`/`.pyd`/`.dll`/`.dylib` files. Remote `--android-wheel` URLs require HTTPS and can be pinned with repeatable `--sha256` digests.
 
 ---
 
 ## 5. WSL2 Linux Setup
 
-To build inside WSL2 (Ubuntu or Fedora on Windows) instead of native Windows or bare-metal Linux:
+To build in WSL2 (Ubuntu or Fedora on Windows) instead of native Windows or bare-metal Linux:
 
-1. Keep source files on the Linux filesystem (`~/repos/...`), not `/mnt/c/...`; Gradle and CMake builds are faster on ext4 than across the 9P bridge.
-2. Follow **Sections 1-3** above inside your WSL2 distribution to install Python, JDK, CMake, Ninja, Gradle `9.9.4`, and Linux Android SDK (`$HOME/Android/Sdk`).
-3. Build the APK/AAB inside WSL2:
+1. Keep source files on the Linux filesystem (`~/repos/...`), not `/mnt/c/...`; Gradle and CMake build faster on ext4 than across the 9P bridge.
+2. In your WSL2 distribution, follow **Sections 1-3** above to install Python, JDK, CMake, Ninja, Gradle `9.9.4`, and the Linux Android SDK (`$HOME/Android/Sdk`).
+3. Build the APK/AAB in WSL2:
    ```bash
    python3 linux/build_apk.py \
      --project-root ~/repos/your-app \
@@ -130,21 +133,24 @@ To build inside WSL2 (Ubuntu or Fedora on Windows) instead of native Windows or 
      --app-name MyApp \
      --package-dir myapp \
      --entry myapp.__main__:main \
+     --icon assets/icon.png \
      --version 2.0.0 --abi arm64-v8a
    ```
-4. **Deploying to a USB phone from WSL2**:
-   - Either copy the output `.apk` and install with host `adb install -r`, **or** forward USB into WSL2 using [`usbipd-win`](https://github.com/dorssel/usbipd-win):
+4. **Deploy to a USB phone from WSL2:**
+   - Copy the output `.apk` and install it with host `adb install -r`, or forward USB into WSL2 with [`usbipd-win`](https://github.com/dorssel/usbipd-win):
      ```powershell
      # On Windows host (PowerShell as Administrator)
      usbipd list
      usbipd attach --wsl --busid <BUSID>
      ```
-     Then run `adb devices` and pass `--install --launch` directly inside WSL2.
+     Then run `adb devices` and pass `--install --launch` in WSL2.
 
 ### Release Signing & Google Play AAB
 
 ```bash
-export ANDROID_KS_PASS="your-keystore-password"
+read -rsp "Keystore password: " ANDROID_KS_PASS; echo
+export ANDROID_KS_PASS
+
 python3 linux/build_apk.py \
   --project-root ~/repos/your-app \
   --build-dir ~/repos/your-app/build/pyside_android_native \
@@ -152,18 +158,24 @@ python3 linux/build_apk.py \
   --app-name MyApp \
   --package-dir myapp \
   --entry myapp.__main__:main \
+  --icon assets/icon.png \
   --keystore ~/keys/upload.jks \
   --ks-alias upload \
   --ks-pass-env ANDROID_KS_PASS \
   --aab \
   --version 2.0.0 --version-code 2000000
+unset ANDROID_KS_PASS
 ```
+
+Enter the password at a secure prompt or through CI secret storage, not on the command line or in shell history. Release builds require `--aab` and an `.aab` output path. The builder reads passwords from the environment variables named by `--ks-pass-env` / `--key-pass-env` and passes them to `jarsigner` through `-storepass:env` / `-keypass:env`, never on the command line. It writes signed AABs to a temporary file, verifies them with `jarsigner -verify -strict`, and renames them into place only on success. It rejects `--install` and `--launch` for release and AAB builds.
+
+> **Debug-signed AAB warning:** `--aab` without `--keystore` builds `bundleDebug` and signs it with the debug keystore. Use that output for local testing only; it is not acceptable for Google Play upload. Release builds need `--keystore` with `--ks-pass-env`.
 
 ---
 
 ## 6. Running Tests in Podman Containers
 
-Run the builder tests inside clean Podman containers:
+Run the builder tests in clean Podman containers:
 
 ```bash
 # Ubuntu latest (26.04 LTS)
@@ -204,5 +216,5 @@ podman run --rm -v "$PWD:/work:ro" docker.io/library/archlinux:latest bash -c '
 
 ## 7. Troubleshooting
 
-- **Gradle version mismatch with AGP `9.5.3`:** Ensure `gradle --version` reports `9.9.4` or newer and `/opt/gradle/gradle-9.9.4/bin` precedes `/usr/bin` on `PATH`.
-- **ADB device not detected:** Check USB debugging and udev rules (`android-udev` / `adb devices`). Inside a VM, make sure the host OS does not hold an active `adb` server locking the USB device.
+- **Gradle version mismatch with AGP `9.5.3`:** Make sure `gradle --version` reports at least `9.6.0` (9.9.4 preferred and verified) and `/opt/gradle/gradle-9.9.4/bin` comes before `/usr/bin` on `PATH`. The builder checks this automatically.
+- **ADB device not detected:** Check USB debugging and udev rules (`android-udev` / `adb devices`). In a VM, make sure the host OS is not holding an active `adb` server that locks the USB device.

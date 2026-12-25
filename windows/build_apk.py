@@ -21,11 +21,27 @@ WINDOWS_HOST = HostSpec(
     default_sdk_paths=(
         Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk",
     ),
-    default_gradle_paths=(
-        Path(r"C:\Gradle\gradle-9.9.4\bin\gradle.bat"),
-        Path(r"C:\Gradle\gradle-8.9\bin\gradle.bat"),
-    ),
+    default_gradle_paths=(),
     default_cache_dir=Path(os.environ.get("LOCALAPPDATA", ".")) / "PySide6AndroidNativeCache",
+    default_gradle_roots=(
+        Path(r"C:\Gradle"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Gradle",
+        Path(os.environ.get("ProgramFiles", "")) / "Gradle",
+    ),
+    default_jdk_paths=(
+        Path(r"C:\Program Files\Android\Android Studio\jbr"),
+    ),
+    default_jdk_roots=(
+        Path(r"C:\Program Files\Java"),
+        Path(r"C:\Program Files\Eclipse Adoptium"),
+        Path(r"C:\Program Files\Microsoft"),
+        Path(r"C:\Program Files\Zulu"),
+        Path(r"C:\Program Files\BellSoft"),
+        Path(r"C:\Program Files\Amazon Corretto"),
+        Path(r"C:\Program Files\Android"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Eclipse Adoptium",
+        Path.home() / ".jdks",
+    ),
 )
 
 

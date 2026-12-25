@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyside6-android-native"
+version = "2.1.0"
+description = "Native Windows and Linux APK/AAB packager for PySide6 6.12.1 and Python 3.14 Android apps."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "PySide6-Android-Native contributors" },
+]
+keywords = ["android", "pyside6", "qt", "python", "apk", "aab"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Build Tools",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[project.scripts]
+pyside6-android-native = "common.builder_core:main"
+
+[project.urls]
+Homepage = "https://github.com/berkaygediz/PySide6-Android-Native"
+Issues = "https://github.com/berkaygediz/PySide6-Android-Native/issues"
+
+[tool.setuptools.packages.find]
+include = ["common*", "linux*", "windows*"]
+exclude = ["tests*"]
+
+[tool.setuptools.package-data]
+common = ["templates/*", "jni/*"]

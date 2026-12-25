@@ -4,15 +4,15 @@
 #include <cstdlib>
 #include <string>
 
-#ifndef SW_APP_TAG
-#define SW_APP_TAG "PySideAndroidNative"
+#ifndef PYSIDE_APP_TAG
+#define PYSIDE_APP_TAG "PySideAndroidNative"
 #endif
-#ifndef SW_ARGV0
-#define SW_ARGV0 L"pysideapp"
+#ifndef PYSIDE_ARGV0
+#define PYSIDE_ARGV0 L"pysideapp"
 #endif
 
-#define PY_LOGI(...) __android_log_print(ANDROID_LOG_INFO, SW_APP_TAG, __VA_ARGS__)
-#define PY_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, SW_APP_TAG, __VA_ARGS__)
+#define PY_LOGI(...) __android_log_print(ANDROID_LOG_INFO, PYSIDE_APP_TAG, __VA_ARGS__)
+#define PY_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, PYSIDE_APP_TAG, __VA_ARGS__)
 
 namespace {
 
@@ -94,7 +94,7 @@ extern "C" int main(int argc, char* argv[]) {
         split_and_append_paths(&config, python_path);
     }
 
-    const wchar_t* py_argv[] = {SW_ARGV0};
+    const wchar_t* py_argv[] = {PYSIDE_ARGV0};
     status = PyConfig_SetArgv(&config, 1, const_cast<wchar_t**>(py_argv));
     if (PyStatus_Exception(status)) {
         PY_LOGE("PyConfig_SetArgv failed: %s", status.err_msg ? status.err_msg : "unknown");
