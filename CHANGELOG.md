@@ -4,6 +4,13 @@ All notable changes to PySide6-Android-Native are listed in this file.
 The project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-12-29
+
+### Changed
+
+- Aligned package release version to the unified 2.4.0 ecosystem release line
+  and simplified contributor documentation.
+
 ## [2.1.0] - 2026-12-25
 
 ### Added
@@ -89,5 +96,6 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Usage guides for Windows and Linux, CLI reference, cache layout notes, and
   CI coverage on Ubuntu and Windows with Python 3.12 and 3.14.
 
+[2.4.0]: https://github.com/berkaygediz/PySide6-Android-Native/releases/tag/v2.4.0
 [2.1.0]: https://github.com/berkaygediz/PySide6-Android-Native/releases/tag/v2.1.0
 [2.0.0]: https://github.com/berkaygediz/PySide6-Android-Native/releases/tag/v2.0.0

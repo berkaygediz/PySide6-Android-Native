@@ -21,7 +21,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-__version__ = "2.1.0"
+__version__ = "2.4.0"
 
 PYSIDE_VERSION = "6.12.1"
 AGP_VERSION = "9.5.3"
