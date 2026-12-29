@@ -21,7 +21,26 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-__version__ = "2.4.0"
+
+def _load_package_version() -> str:
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    if pyproject.is_file():
+        import tomllib
+
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        ver = data.get("project", {}).get("version")
+        if isinstance(ver, str) and ver.strip():
+            return ver.strip()
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as dist_version
+
+    try:
+        return dist_version("pyside6-android-native")
+    except PackageNotFoundError:
+        return "0.0.0"
+
+
+__version__ = _load_package_version()
 
 PYSIDE_VERSION = "6.12.1"
 AGP_VERSION = "9.5.3"
@@ -1456,11 +1475,35 @@ def package_pyside_py_zip(
             seen_extras.add(extra)
             extra_dir = site_root / extra
             extra_file = site_root / f"{extra}.py"
+            extra_base = site_root
+            if not extra_dir.is_dir() and not extra_file.is_file():
+                for pth in sorted(site_root.glob("*.pth")):
+                    try:
+                        lines = pth.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    except OSError:
+                        continue
+                    for raw_line in lines:
+                        entry = raw_line.strip()
+                        if not entry or entry.startswith(("#", "import ")):
+                            continue
+                        cand_root = Path(entry)
+                        if not cand_root.is_absolute():
+                            cand_root = (site_root / cand_root).resolve()
+                        if (cand_root / extra).is_dir():
+                            extra_dir = cand_root / extra
+                            extra_base = cand_root
+                            break
+                        if (cand_root / f"{extra}.py").is_file():
+                            extra_file = cand_root / f"{extra}.py"
+                            extra_base = cand_root
+                            break
+                    if extra_dir.is_dir() or extra_file.is_file():
+                        break
             if extra_dir.is_dir():
                 for path in sorted(extra_dir.rglob("*")):
                     if not path.is_file():
                         continue
-                    rel = path.relative_to(site_root)
+                    rel = path.relative_to(extra_base)
                     if "__pycache__" in rel.parts:
                         continue
                     if path.suffix.lower() in _NATIVE_SITE_SUFFIXES:

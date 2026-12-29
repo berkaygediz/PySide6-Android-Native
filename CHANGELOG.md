@@ -4,6 +4,13 @@ All notable changes to PySide6-Android-Native are listed in this file.
 The project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.1] - 2026-12-29
+
+### Changed
+
+- Added Apache-2.0 `NOTICE`, GitHub issue/PR templates, and Dependabot
+  configuration, updated README version examples, and aligned to 2.4.1.
+
 ## [2.4.0] - 2026-12-29
 
 ### Changed

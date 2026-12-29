@@ -1771,3 +1771,29 @@ def test_docs_workflows_notices_and_private_string_cleanup() -> None:
         ):
             continue
         assert private_marker not in path.read_text(encoding="utf-8", errors="ignore").lower(), path
+
+
+def test_package_pyside_py_zip_resolves_editable_pth_extra_package(tmp_path: Path) -> None:
+    src_root = tmp_path / "editable_repo" / "src"
+    pkg_dir = src_root / "my_editable_pkg"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "__init__.py").write_text("VALUE = 42\n", encoding="utf-8")
+
+    site_dir = tmp_path / "site-packages"
+    site_dir.mkdir()
+    (site_dir / "_my_editable_pkg.pth").write_text(f"{src_root}\n", encoding="utf-8")
+
+    shiboken_zip = tmp_path / "shiboken.zip"
+    pyside_zip = tmp_path / "pyside.zip"
+    with zipfile.ZipFile(shiboken_zip, "w") as zf:
+        zf.writestr("shiboken6/__init__.py", "")
+    with zipfile.ZipFile(pyside_zip, "w") as zf:
+        zf.writestr("PySide6/__init__.py", "")
+
+    out_zip = tmp_path / "pyside_py.zip"
+    with zipfile.ZipFile(shiboken_zip) as szf, zipfile.ZipFile(pyside_zip) as pzf:
+        core.package_pyside_py_zip(
+            szf, pzf, out_zip, ("my_editable_pkg",), site_packages_dir=site_dir
+        )
+    with zipfile.ZipFile(out_zip) as zf:
+        assert "my_editable_pkg/__init__.py" in zf.namelist()

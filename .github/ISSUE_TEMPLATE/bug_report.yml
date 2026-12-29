@@ -1,0 +1,19 @@
+name: Bug report
+description: Report an Android native packaging or runtime issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the build or runtime error with logcat output if applicable.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Host OS, NDK, and target ABI
+      placeholder: "Windows 11 / NDK 30 / arm64-v8a"
+    validations:
+      required: true
