@@ -4,6 +4,12 @@ All notable changes to PySide6-Android-Native are listed in this file.
 The project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-30
+
+### Changed
+
+- Aligned package release version to the unified 2.5.0 ecosystem release line.
+
 ## [2.4.1] - 2026-12-29
 
 ### Changed
